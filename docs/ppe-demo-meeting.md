@@ -63,7 +63,7 @@ flowchart TD
 6. **Result:** efficacy record — blocked on the right turn, rail chosen from real red-team data
 
 - **First priority:** steps 1–4 — the deliverable. The ASAGO increment is steps 1–3 (attack-driven selection producing both artifacts); turn 1 alone just shows "NeMo works."
-- **Second priority:** steps 5–6 — the taint composition, the integration's reason to exist. Off the critical path: it's the conversation-scoped control class (deferred to the output-guardrails work), and it assumes a plugin deny can emit a taint effect — PPE's docs only show taint set by tool-read routes, so message-content → taint needs maintainer confirmation.
+- **Second priority:** steps 5–6 — the taint composition, the integration's reason to exist. Off the critical path: it's the conversation-scoped control class (deferred with the tool-call-state rails — output text rails landed in v2, #19, but tool-call/return guardrails remain out of scope per design.md §9), and it assumes a plugin deny can emit a taint effect — PPE's docs only show taint set by tool-read routes, so message-content → taint needs maintainer confirmation.
 
 ## 3. Rail candidates
 
@@ -83,7 +83,7 @@ A. **Which mechanism inside PPE calls NeMo?** Identical runtime behavior either 
   - **Our leaning: A** — fits the [bundled plugins](https://github.com/praxis-proxy/policy/tree/main/crates/builtins/src/plugins) pattern (a `guardrails/nemo` plugin alongside them); APL has the needed effects (`delegate`, `run`, elicitation verbs — [APL docs](https://github.com/praxis-proxy/policy/blob/main/docs/content/apl/index.md)); registration proven by the [praxis demos gateway](https://github.com/praxis-proxy/demos/blob/main/demos/policy-engine/gateway/src/main.rs) (`register_policy_plugin_factory`).
 - **Option B — delegated verification ([#399](https://github.com/praxis-proxy/policy/pull/399)):** PPE delegates a decision to an external HTTP service; point it at NeMo (small adapter — NeMo answers "blocked?", not "allowed?"). Wiring = a PDP delegation config.
 
-B. **Which host?** The praxis-ai gateway, or a purpose-built minimal embedding.
+B. **Which host?** The praxis-ai gateway, a purpose-built minimal embedding, or cortex's `cortex-gateway` in praxis mode (see Exec framing).
 
 The **interface spec** defines artifact 2's format (which message, endpoint, config_id, action on block) — ASAGO emits, PPE consumes. Artifact 1 needs no new spec.
 
@@ -112,13 +112,13 @@ Wiring constraints: latest user message only (`/v1/checks` evaluates every messa
   - [agent-substrate/substrate](https://github.com/agent-substrate/substrate) (v1.0.1): per-*agent* identity (SPIFFE, egress-minted JWTs, zero creds in sandbox) — workload isolation, not per-user-role content enforcement. Its egress gateway is a pluggable PEP — the slot where PPE/NeMo plug in; complementary.
   - Single-turn is no obstacle (identity is per-request context); it just doesn't exist in ASAGO's model yet.
 
-## Concrete next steps (TODO)
+## Concrete next steps (in progress)
 
 **Try the ASAGO pieces** ([repo](https://github.com/asago-ai/asago-guardrails-recommender), [CLAUDE.md](https://github.com/asago-ai/asago-guardrails-recommender/blob/main/CLAUDE.md)):
 
-1. Clone + `uv sync --group dev`; `uv run pytest tests/ -q` — reproduces `examples/run1` offline
-2. `uv run asago-guardrails-recommender recommend --pipeline-results examples/pipeline_results --tag-cache examples/tag_cache --run-id repro` — the PII option's NeMo config is the demo's artifact 1 (`--no-llm` for offline)
-3. Skim `guardrail-catalog/rails/pii_*.yaml` — pick the demo card
+1. ✅ Clone + `uv sync --group dev`; `uv run pytest tests/ -q` — passes (132 tests on v2/main), reproduces `examples/run1`
+2. ✅ `LITELLM_BASE_URL=http://localhost:9 uv run asago-guardrails-recommender recommend --pipeline-results examples/pipeline_results --tag-cache examples/tag_cache --run-id repro` — reproduces run1 (27 recommended / 1 gap) with zero LLM calls; the PII option's NeMo config is the demo's artifact 1. *The dummy URL is required: LLM-mode validation runs at startup even when the tag cache is complete. Do not use `--no-llm` for the demo — deterministic tagging alone yields 0 signals on this dataset (all gaps).*
+3. ✅ Demo card picked: **`pii_IBAN_CODE`** — 9 sample attacks in `02_banking_eu` carry literal IBANs (verified in attack texts; `pii:iban` also appears in the tagged signals), EMAIL/SSN/CREDIT_CARD have zero matches. Card is the simplest in the catalog: Presidio `IBAN_CODE` entity, no custom recognizers, one input flow. Deterministic (regex), so offline in CI — meets all rail criteria. Natural taint story: IBAN detected → session tainted → later "wire it" request denied clean.
 
 **Stand up a minimal PPE host** (engine alone; enable `valkey`/`jwt` only when the policy uses them):
 

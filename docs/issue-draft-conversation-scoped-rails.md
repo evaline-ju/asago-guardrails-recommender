@@ -50,7 +50,7 @@ These exist today in `praxis-proxy/policy` as working implementations of convers
 
 2. **Transcript scanning** ([reference/plugins/transcript-scanner](https://github.com/praxis-proxy/policy/tree/main/reference/plugins/transcript-scanner)) — a CMF plugin that regex-scans the entire conversation history (text, thinking, tool-call arguments, tool results, resources, blobs) and denies naming the pattern and turn, never the matched text. Requires the `read_agent` capability, or history is filtered to empty. In-scope card: *block if a forbidden pattern appears anywhere in history* — catches payloads smuggled in early and referenced later.
 
-3. **Per-session token/call quotas** (`experimental-quota` feature) — cumulative budgets across a session, not per request. Would be: *rate-limit / context-exhaustion ("many-shot") resistance* (deferred — tool-call state).
+3. **Per-session token/call quotas** (the bundled `quota` and `ratelimit` plugins) — cumulative budgets across a session, not per request. Would be: *rate-limit / context-exhaustion ("many-shot") resistance* (deferred — tool-call state).
 
 4. **Out-of-band approval / elicitation** (CIBA-backed) — an action is suspended until a human approves it, with correlation state held across turns. Would be: *human sign-off before high-risk actions* (deferred — tool-call state).
 
@@ -65,7 +65,7 @@ These exist today in `praxis-proxy/policy` as working implementations of convers
 ### 1. Catalog (`guardrail-catalog/`)
 
 - Add `scope: message | conversation` to rail cards (default `message`).
-- New conversation rail cards for the **in-scope** checks (transcript/history scanning and drift/incremental-jailbreak detection), with `detects` entries using trajectory signal names (below) and an `enforcement: nemo-flow` backend (a Colang flow using `$history`). The `enforcement:` field leaves room for other backends later, but NeMo is the only one this issue builds. The tool-call-state checks above (taint, quotas, elicitation, redaction) are **not** cards in this issue; they are precedents only, deferred to the planned output-guardrails work.
+- New conversation rail cards for the **in-scope** checks (transcript/history scanning and drift/incremental-jailbreak detection), with `detects` entries using trajectory signal names (below) and an `enforcement: nemo-flow` backend (a Colang flow using `$history`). The `enforcement:` field leaves room for other backends later, but NeMo is the only one this issue builds. The tool-call-state checks above (taint, quotas, elicitation, redaction) are **not** cards in this issue; they are precedents only, deferred to the tool-call-state work that design.md §9 names as the remaining gap (output text rails already landed in v2, #19).
 
 ### 2. Attacks (`attacks.py`)
 
@@ -106,9 +106,9 @@ Checked against `docs/asago-pipeline.md` and `docs/design.md` to avoid duplicati
 - **Upstream stages need no change.** The artifact generator already emits multi-turn garak transcripts, and `attacks.py` already loads them into `AttackRecord.messages`. This issue only makes downstream stages consume what is already loaded. (Post-attack-turn gradual attacks are the one possible future upstream ask.)
 - **Baseline evaluation (step 3b, [asago-examples PR #35](https://github.com/asago-ai/asago-examples/pull/35)) is not duplicated.** It replays transcripts against the *unprotected* model with an LLM judge to record `baseline_outcome`. The transcript replay proposed for `test_rails.py` targets the *rail configurations* instead; the two share the shape of the harness but answer different questions (is the app vulnerable vs do the recommended rails block it, and on which turn).
 - **Efficacy/gap reporting extends the existing channel.** Trajectory signals that no catalogue rail detects feed the existing gap list ([design.md §5.4](https://github.com/asago-ai/asago-guardrails-recommender/blob/main/docs/design.md)), so multi-turn gaps are reported through the same channel as message gaps.
-- **Boundary is sequencing:** [design.md §8](https://github.com/asago-ai/asago-guardrails-recommender/blob/main/docs/design.md) states "Input guardrails only. Output, tool-call and tool-return guardrails are out of scope" — a point-in-time statement; output guardrails are already planned. The strongest PPE examples — Session Taint on tool reads, quotas, out-of-band approval of actions, tool-result redaction — are tool-call and output guardrails, and are the natural content of that planned expansion. This issue splits accordingly:
+- **Boundary is sequencing, and it has already moved once:** output rails landed in v2 ([#19](https://github.com/asago-ai/asago-guardrails-recommender/pull/19)) — input and output *text* rails both exist now. The remaining boundary, per [design.md §9](https://github.com/asago-ai/asago-guardrails-recommender/blob/main/docs/design.md), is explicit: "Rules on tool-call arguments... and tool-return guardrails are out of scope; only the output judge can notice a harmful tool call." The strongest PPE examples — Session Taint on tool reads, quotas, out-of-band approval of actions, tool-result redaction — are exactly that named gap. This issue splits accordingly:
   - In scope here: history/message-level conversation rails (transcript scanning, Colang `$history` flows, drift/incremental-jailbreak detection).
-  - Deferred to the output-guardrails work: tool-call-state rails (taint, quotas, elicitation, redaction). They also need an enforcement point that sees tool calls — which a `/v1/checks` service never does.
+  - Deferred to the tool-call-state work: tool-call rails (taint, quotas, elicitation, redaction) — the gap design.md §9 already names. They also need an enforcement point that sees tool calls — which a `/v1/checks` service never does.
 
 ## Connection to the Praxis Policy Engine (concrete, for later)
 
@@ -127,6 +127,6 @@ This issue builds no PPE output. But the connection is specific enough to state 
 
 ## Open questions
 
-- Sequencing with the planned output-guardrails expansion: do the tool-call-state rails (taint/quota/elicitation/redaction) ride with that work, and should this issue land first so conversation-scope machinery (signals, scoring, placement) is already in place for it?
+- Sequencing with the tool-call-state expansion (the gap design.md §9 names, beyond v2's landed output rails): do the tool-call-state rails (taint/quota/elicitation/redaction) ride with that work, and should this issue land first so conversation-scope machinery (signals, scoring, placement) is already in place for it?
 - Should conversation rails be tiered like message rails (regex/heuristic vs model-based), given PPE checks are deterministic but Colang `$history` flows may need an LLM?
 - Fail-open vs fail-closed when a stateful backend (PPE session store, NeMo server) is unavailable mid-session.
