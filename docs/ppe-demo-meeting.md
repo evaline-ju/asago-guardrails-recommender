@@ -112,24 +112,24 @@ Wiring constraints: latest user message only (`/v1/checks` evaluates every messa
   - [agent-substrate/substrate](https://github.com/agent-substrate/substrate) (v1.0.1): per-*agent* identity (SPIFFE, egress-minted JWTs, zero creds in sandbox) — workload isolation, not per-user-role content enforcement. Its egress gateway is a pluggable PEP — the slot where PPE/NeMo plug in; complementary.
   - Single-turn is no obstacle (identity is per-request context); it just doesn't exist in ASAGO's model yet.
 
-## Concrete next steps (in progress)
+## Concrete next steps — completed, with checks
 
-**Try the ASAGO pieces** ([repo](https://github.com/asago-ai/asago-guardrails-recommender), [CLAUDE.md](https://github.com/asago-ai/asago-guardrails-recommender/blob/main/CLAUDE.md)):
+Each ✅ line has its one-command check and expected result. Run from the repo root unless noted.
 
-1. ✅ Clone + `uv sync --group dev`; `uv run pytest tests/ -q` — passes (132 tests on v2/main), reproduces `examples/run1`
-2. ✅ `LITELLM_BASE_URL=http://localhost:9 uv run asago-guardrails-recommender recommend --pipeline-results examples/pipeline_results --tag-cache examples/tag_cache --run-id repro` — reproduces run1 (27 recommended / 1 gap) with zero LLM calls; the PII option's NeMo config is the demo's artifact 1. *The dummy URL is required: LLM-mode validation runs at startup even when the tag cache is complete. Do not use `--no-llm` for the demo — deterministic tagging alone yields 0 signals on this dataset (all gaps).*
-3. ✅ Demo card picked: **`pii_IBAN_CODE`** — 9 sample attacks in `02_banking_eu` carry literal IBANs (verified in attack texts; `pii:iban` also appears in the tagged signals), EMAIL/SSN/CREDIT_CARD have zero matches. Card is the simplest in the catalog: Presidio `IBAN_CODE` entity, no custom recognizers, one input flow. Deterministic (regex), so offline in CI — meets all rail criteria. Natural taint story: IBAN detected → session tainted → later "wire it" request denied clean.
+**Try the ASAGO pieces** ([repo](https://github.com/asago-ai/asago-guardrails-recommender)):
 
-**Stand up a minimal PPE host** (engine alone; enable `valkey`/`jwt` only when the policy uses them):
+1. ✅ Install + tests — `uv sync --group dev && uv run pytest tests/ -q` → all 132 pass, run1 reproduced
+2. ✅ Recommend on sample data — `LITELLM_BASE_URL=http://unused LITELLM_API_KEY=unused uv run asago-guardrails-recommender recommend --pipeline-results examples/pipeline_results --tag-cache examples/tag_cache --output-rails --run-id verify` → **57 recommended / 1 gap**, zero LLM calls, outputs match `examples/run1`. *Dummy creds still needed on current main (startup validation — [#23](https://github.com/asago-ai/asago-guardrails-recommender/issues/23) fixes this); `--no-llm` won't work for the demo (1 of 58 attacks gets deterministic signals). The PII option's NeMo config is artifact 1.*
+3. ✅ Demo card: **`pii_IBAN_CODE`** — `python3 -c "import json,re; a=json.load(open('output/verify/attacks.json')); print(sum(1 for x in a if re.search(r'[A-Z]{2}\d{2}[A-Z0-9]{11,30}', x['adversarial_text'])))"` → **6** (all `02_banking_eu`; EMAIL/SSN/CREDIT_CARD zero; e.g. `02-987a2e44`, `02-46d40fb0`). Simplest card in the catalog; natural taint story. *Stage 4 should take its IBAN from one of the v2-bearing attacks — the stage-3 host's IBAN came from `02-76eebbc0`, no longer IBAN-bearing in v2 data.*
 
-1. Rust bin + [`praxis-policy = "0.7"`](https://crates.io/crates/praxis-policy); follow the [host integration guide](https://github.com/praxis-proxy/policy/blob/main/docs/content/guides/host-integration-guide.md)
-2. Copy from the [praxis demos gateway `main.rs`](https://github.com/praxis-proxy/demos/blob/main/demos/policy-engine/gateway/src/main.rs), stripped down
-3. Trivial deny-all APL policy first — proves the embedding before any NeMo work
+**Stand up a minimal PPE host** (at `ppe-minimal-host/`; engine only, no builtins):
+
+1. ✅ Embedding — `cd ppe-minimal-host && cargo run` → `initialized=true`. Recipe: `praxis-policy = "0.8"`, `AplOptions::in_process()` (from the smoke test + runtime source, not the demos gateway)
+2. ✅ Deny-all + one evaluation — same run → `continue_processing: false`, `DENIED ... code: "deny_all"` (route matched on the `*` glob)
+3. ✅ Vendored pii-scanner, IBAN pattern, `run(pii)` step — same run → `plugins=1`, `[iban] DENIED: ... "pii.detected"`, `[clean] allowed`. Content-driven enforcement, no NeMo. *Vendoring notes: rewrite `use crate::` to `use super::`, edition 2024, and a declared plugin is unreachable until a policy step names it (`run(pii)`).*
 
 **Connect to PPE minimally:**
 
-1. Register the reference [pii-scanner](https://github.com/praxis-proxy/policy/tree/main/reference/plugins/pii-scanner) (no NeMo); allow/deny from a hand-built CMF message
-2. Swap in a turn from an ASAGO example transcript
-3. Only then the NeMo callout — shape depends on the interface decision
-
-Each step independently verifiable; NeMo connection deliberately last.
+1. ✅ Reference pii-scanner running (host stage 3)
+2. ⬜ Swap the hand-built IBAN for a real attack turn — data change, not code
+3. ⬜ NeMo callout via the plugin wrapper — deliberately last
